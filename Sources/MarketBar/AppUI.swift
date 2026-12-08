@@ -105,7 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let selected = store.selectedMenuSymbols ?? store.symbols
         let hiddenCount = hideClosed ? selected.filter { store.isStockClosed($0, at: now) }.count : 0
         let parts = menuSymbols.map { symbol -> String in
-            let name = Instrument.isOKXSpot(symbol) ? String(symbol.dropLast(5)) : Instrument.displaySymbol(symbol)
+            let name = if symbol == "SOXL-USDT-SWAP" {
+                "SOXLU"
+            } else if Instrument.isOKXSpot(symbol) {
+                String(symbol.dropLast(5))
+            } else {
+                Instrument.displaySymbol(symbol)
+            }
             let connection = store.isConnected(symbol: symbol) ? "" : "◌ "
             guard let quote = store.quotes[symbol] else { return "\(connection)\(name) —" }
             let old = now.timeIntervalSince(quote.timestamp) > 60
