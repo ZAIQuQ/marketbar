@@ -115,7 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let connection = store.isConnected(symbol: symbol) ? "" : "◌ "
             guard let quote = store.quotes[symbol] else { return "\(connection)\(name) —" }
             let old = now.timeIntervalSince(quote.timestamp) > 60
-            let marker = old ? "·旧" : quote.source == .snapshot ? "≈" : shortSession(quote.session)
+            let snapshot = quote.source == .snapshot && Instrument.isOKX(symbol)
+            let marker = old ? "·旧" : snapshot ? "≈" : ""
             return "\(connection)\(name) \(quote.price.formatted(.number.precision(.fractionLength(2))))\(marker)"
         }
         let pending = store.monitor.pendingAlert != nil
@@ -123,19 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if statusItem.button?.title != title { statusItem.button?.title = title }
         let tooltip = (pending ? "有已确认的行情异动，点击查看提醒。\n" : "")
             + (hiddenCount > 0 ? "\(hiddenCount) 只休市股票已隐藏，仍可在列表查看。\n" : "")
-            + "MarketBar · \(store.connectionText)\n前 / 中 / 后：报价时段 · ≈：快照 · 旧：超过 60 秒未更新"
+            + "MarketBar · \(store.connectionText)\n≈：快照 · 旧：超过 60 秒未更新"
         if statusItem.button?.toolTip != tooltip { statusItem.button?.toolTip = tooltip }
-    }
-}
-
-private func shortSession(_ session: TradingSession) -> String {
-    switch session {
-    case .pre: return "前"
-    case .regular: return "中"
-    case .post: return "后"
-    case .spot, .perpetual: return ""
-    case .closed: return "闭"
-    case .unknown: return "?"
     }
 }
 
