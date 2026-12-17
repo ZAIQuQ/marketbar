@@ -203,12 +203,25 @@ private final class LiveDiagnostic {
         ]
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]),
            let text = String(data: data, encoding: .utf8) { print(text) }
+        if let index = CommandLine.arguments.firstIndex(of: "--render-watchlist"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            let panel = TickerPanel(store: store, previewDate: Date())
+                .defaultAppStorage(UserDefaults(suiteName: suite)!)
+            let host = NSHostingView(rootView: panel)
+            host.frame = NSRect(x: 0, y: 0, width: 410, height: 520)
+            host.layoutSubtreeIfNeeded()
+            if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try? bitmap.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: CommandLine.arguments[index + 1]), options: .atomic)
+            }
+        }
         if let index = CommandLine.arguments.firstIndex(of: "--render-chart"),
            CommandLine.arguments.indices.contains(index + 1),
            let symbol = store.symbols.first, let bars = store.candles[symbol], !bars.isEmpty {
             let expectedSession: TradingSession = Instrument.isOKX(symbol) ? Instrument.marketSession(symbol) : .pre
             let hover = CommandLine.arguments.contains("--render-hover") ? bars.last(where: { $0.session == expectedSession })?.minute : nil
-            let view = IntradayChartView(symbol: symbol, candles: bars, loading: false, error: nil,
+            let view = IntradayChartView(symbol: symbol, priceDigits: store.priceDigits(symbol), candles: bars, loading: false, error: nil,
                                         references: store.chartReferences[symbol] ?? [:], initialHover: hover, onRefresh: {})
                 .padding(18).frame(width: 680, height: 480)
                 .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .light)

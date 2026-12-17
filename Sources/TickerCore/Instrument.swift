@@ -56,3 +56,15 @@ public enum Instrument {
         return symbol.range(of: "^[A-Z][A-Z0-9.-]{0,11}$", options: .regularExpression) != nil
     }
 }
+
+extension Instrument {
+    public static func tickDigits(_ tick: String) -> Int? {
+        guard let value = Decimal(string: tick, locale: Locale(identifier: "en_US_POSIX")),
+              value > 0, value.exponent >= -18 else { return nil }
+        return max(0, -value.exponent)
+    }
+
+    public static func priceText(_ value: Double, digits: Int) -> String {
+        value.formatted(.number.precision(.fractionLength(digits)))
+    }
+}

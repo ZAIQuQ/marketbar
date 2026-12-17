@@ -1,4 +1,5 @@
 import Combine
+import OSLog
 import Foundation
 import TickerCore
 
@@ -166,12 +167,59 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    private var precisionTasks: [Task<Void, Never>] = []
+    @Published private var tickDigits: [String: Int] = [:]
+    private var awaitingPriceCheck = Set<String>()
+
+    func priceDigits(_ symbol: String) -> Int {
+        guard Instrument.isOKX(symbol) else { return 2 }
+        return tickDigits[symbol] ?? defaults.object(forKey: "MarketBar.tickDigits." + symbol) as? Int
+            ?? (symbol == "BTW-USDT-SWAP" ? 4 : 2)
+    }
+
+    func displayPrice(_ quote: PriceQuote) -> String {
+        Instrument.priceText(quote.price, digits: priceDigits(quote.symbol))
+    }
+
+    private func refreshPrecision(_ symbol: String, token: UInt64) async {
+        let type = Instrument.isOKXSpot(symbol) ? "SPOT" : "SWAP"
+        guard let url = URL(string: "https://www.okx.com/api/v5/public/instruments?instType=\(type)&instId=\(symbol)") else { return }
+        struct Metadata: Decodable {
+            struct Item: Decodable { let instId: String, tickSz: String }
+            let data: [Item]
+        }
+        while isCurrent(token), !Task.isCancelled {
+            var delay: UInt64 = 60
+            if let (data, _) = try? await session.data(from: url),
+               let result = try? JSONDecoder().decode(Metadata.self, from: data),
+               let item = result.data.first(where: { $0.instId == symbol }),
+               let digits = Instrument.tickDigits(item.tickSz) {
+                guard isCurrent(token), !Task.isCancelled else { return }
+                if tickDigits[symbol] != digits {
+                    tickDigits[symbol] = digits
+                    defaults.set(digits, forKey: "MarketBar.tickDigits." + symbol)
+                    awaitingPriceCheck.insert(symbol)
+                }
+                delay = 3600
+            }
+            do { try await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+            catch { return }
+        }
+    }
+
     func start() {
         guard !running else { return }
         running = true
         generation &+= 1
         chartHistoryRevision = generation
         let token = generation
+        if defaults === UserDefaults.standard || CommandLine.arguments.contains("--diagnose") {
+            precisionTasks = symbols.filter(Instrument.isOKX).map { symbol in
+                Task { [weak self] in
+                    await self?.refreshPrecision(symbol, token: token)
+                }
+            }
+        }
         prepareHistory()
         if symbols.contains(where: { !Instrument.isOKX($0) }) {
             streamTask = Task { [weak self] in await self?.runStream(generation: token) }
@@ -255,6 +303,8 @@ final class MarketStore: ObservableObject {
     }
 
     func stop() {
+        precisionTasks.forEach { $0.cancel() }
+        precisionTasks.removeAll()
         running = false
         generation &+= 1
         chartHistoryRevision = generation
@@ -382,6 +432,11 @@ final class MarketStore: ObservableObject {
                previous.source == .stream, quote.source == .snapshot { return false }
         }
         quotes[quote.symbol] = quote
+        if quote.source == .stream, awaitingPriceCheck.remove(quote.symbol) != nil {
+            let formatted = displayPrice(quote)
+            Logger(subsystem: "local.leoping.MarketBar", category: "PriceDisplay")
+                .notice("Live price \(quote.symbol, privacy: .public) \(formatted, privacy: .public)")
+        }
         receivedAt[quote.symbol] = received
         if quote.source == .stream {
             deliveryLag[quote.symbol] = received.timeIntervalSince(quote.timestamp)

@@ -5,6 +5,7 @@ import TickerCore
 /// A fixed time scale deliberately leaves unobserved minutes empty.
 struct IntradayChartView: View {
     let symbol: String
+    let priceDigits: Int
     let candles: [MinuteCandle]
     let loading: Bool
     let error: String?
@@ -17,12 +18,13 @@ struct IntradayChartView: View {
     private let dayKeys: [String]
     private let defaultDay: String
 
-    init(symbol: String, candles: [MinuteCandle], loading: Bool, error: String?,
+    init(symbol: String, priceDigits: Int = 2, candles: [MinuteCandle], loading: Bool, error: String?,
          references: [String: ChartReference] = [:], initialHover: Date? = nil,
          historyRevision: UInt64 = 0,
          onRangeChange: @escaping (Int, Date) async -> Void = { _, _ in },
          onRefresh: @escaping () -> Void) {
         self.symbol = symbol
+        self.priceDigits = priceDigits
         self.candles = candles
         self.loading = loading
         self.error = error
@@ -195,7 +197,7 @@ struct IntradayChartView: View {
 
             GeometryReader { geometry in
                 let layout = PlotLayout(size: geometry.size, day: effectiveDay, session: selectedSession,
-                                        symbol: symbol, candles: visible, window: okxRange)
+                                        symbol: symbol, priceDigits: priceDigits, candles: visible, window: okxRange)
                 let plotted = visible.filter { $0.minute >= layout.start && $0.minute < layout.end }
                 ZStack {
                     Canvas { context, size in
@@ -366,8 +368,8 @@ struct IntradayChartView: View {
     private func referenceLabel(_ candle: MinuteCandle) -> String {
         guard let value = reference(candle) else { return okxMarket ? "UTC 开盘基准暂无" : "昨收基准暂无" }
         switch value.basis {
-        case .utcOpen: return "较\(value.day.suffix(5)) UTC开盘 \(Self.price(value.previousClose)) USDT"
-        case .previousClose: return "较昨收 $\(Self.price(value.previousClose))"
+        case .utcOpen: return "较\(value.day.suffix(5)) UTC开盘 \(formattedPrice(value.previousClose)) USDT"
+        case .previousClose: return "较昨收 $\(formattedPrice(value.previousClose))"
         }
     }
 
@@ -388,7 +390,7 @@ struct IntradayChartView: View {
     }
 
     private func priceLabel(_ value: Double) -> String {
-        okxMarket ? Self.price(value) : "$\(Self.price(value))"
+        okxMarket ? formattedPrice(value) : "$\(formattedPrice(value))"
     }
 
     private func detailTime(_ date: Date) -> String {
@@ -398,8 +400,8 @@ struct IntradayChartView: View {
         return formatter.string(from: date)
     }
 
-    private static func price(_ value: Double) -> String {
-        String(format: value < 1 ? "%.4f" : "%.2f", value)
+    private func formattedPrice(_ value: Double) -> String {
+        Instrument.priceText(value, digits: priceDigits)
     }
 
     private struct PlotLayout {
@@ -409,9 +411,9 @@ struct IntradayChartView: View {
         let low: Double
         let high: Double
 
-        init(size: CGSize, day: String, session: TradingSession, symbol: String,
+        init(size: CGSize, day: String, session: TradingSession, symbol: String, priceDigits: Int,
              candles: [MinuteCandle], window: ChartTimeRange?) {
-            let leading: CGFloat = Instrument.isOKXSpot(symbol) ? 72 : 58
+            let leading: CGFloat = Instrument.isOKX(symbol) ? max(72, CGFloat(7 * (priceDigits + 8))) : 58
             plot = CGRect(x: leading, y: 12, width: max(1, size.width - leading - 14), height: max(1, size.height - 42))
             let range: ChartTimeRange
             if let window {
@@ -478,7 +480,7 @@ struct IntradayChartView: View {
             context.stroke(line, with: .color(MarketTheme.separator), lineWidth: 0.5)
             if hasData {
                 let price = layout.high - fraction * (layout.high - layout.low)
-                context.draw(Text(Self.price(price)).font(.system(size: 10, design: .monospaced)).foregroundColor(.secondary),
+                context.draw(Text(formattedPrice(price)).font(.system(size: 10, design: .monospaced)).foregroundColor(.secondary),
                              at: CGPoint(x: layout.plot.minX - 7, y: y), anchor: .trailing)
             }
         }

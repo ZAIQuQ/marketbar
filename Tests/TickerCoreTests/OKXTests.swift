@@ -16,6 +16,17 @@ final class OKXTests {
         }
     }
 
+    func testTickPricePrecision() {
+        XCTAssertEqual(Instrument.tickDigits("0.0001"), 4)
+        XCTAssertEqual(Instrument.tickDigits("0.0100"), 2)
+        XCTAssertEqual(Instrument.tickDigits("1"), 0)
+        XCTAssertEqual(Instrument.tickDigits("0"), nil)
+        let separator = Locale.current.decimalSeparator ?? "."
+        XCTAssertEqual(Instrument.priceText(4.3034, digits: 4), "4" + separator + "3034")
+        XCTAssertEqual(Instrument.priceText(4.3, digits: 4), "4" + separator + "3000")
+        XCTAssertEqual(Instrument.priceText(4.3, digits: 2), "4" + separator + "30")
+    }
+
     func testPerpetualDisplayCurrencyAndUTCPartition() {
         XCTAssertEqual(Instrument.isOKX(symbol), true)
         XCTAssertEqual(Instrument.isOKX("SOXL"), false)

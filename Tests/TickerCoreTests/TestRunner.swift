@@ -104,6 +104,7 @@ struct CoreTestRunner {
             ("reference ignores null future bar", references.testNullFutureBarCannotSelectWrongTradingDay),
             ("reference percent calculation and persistence", references.testPercentChangeAndCodable),
             ("OKX explicit perpetual symbols and alias", okx.testPerpetualWatchlistAliasesDoNotChangeEquityMeaning),
+            ("OKX tick price precision", okx.testTickPricePrecision),
             ("OKX display units and UTC partition", okx.testPerpetualDisplayCurrencyAndUTCPartition),
             ("OKX observed ticker and UTC open", okx.testObservedTickerHasMessageTimestampAndUTCOpenReference),
             ("OKX tickers never generate candle samples", okx.testBidAskTickerUpdatesNeverGeneratePriceSamples),

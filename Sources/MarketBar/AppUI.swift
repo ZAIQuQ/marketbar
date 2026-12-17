@@ -117,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let old = now.timeIntervalSince(quote.timestamp) > 60
             let snapshot = quote.source == .snapshot && Instrument.isOKX(symbol)
             let marker = old ? "·旧" : snapshot ? "≈" : ""
-            return "\(connection)\(name) \(quote.price.formatted(.number.precision(.fractionLength(2))))\(marker)"
+            return "\(connection)\(name) \(store.displayPrice(quote))\(marker)"
         }
         let pending = store.monitor.pendingAlert != nil
         let title = (pending ? "⚠ " : "") + (parts.isEmpty ? "MarketBar" : parts.joined(separator: "  "))
@@ -157,7 +157,7 @@ struct TickerPanel: View {
                 VStack(alignment: .leading, spacing: 12) {
                     chartNavigation(symbol)
                     Rectangle().fill(MarketTheme.separator).frame(height: 1)
-                    IntradayChartView(symbol: symbol, candles: store.candles[symbol] ?? [],
+                    IntradayChartView(symbol: symbol, priceDigits: store.priceDigits(symbol), candles: store.candles[symbol] ?? [],
                                       loading: store.historyLoading || store.chartHistoryLoading.contains(symbol),
                                       error: store.historyErrors[symbol] ?? store.chartHistoryErrors[symbol],
                                       references: store.chartReferences[symbol] ?? [:],
@@ -338,7 +338,7 @@ struct TickerPanel: View {
                             if !perpetual {
                                 Text("$").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                             }
-                            Text(quote.price.formatted(.number.precision(.fractionLength(2))))
+                            Text(store.displayPrice(quote))
                                 .font(.system(size: 23, weight: .medium, design: .monospaced))
                                 .lineLimit(1).minimumScaleFactor(0.75)
                                 .foregroundStyle(.primary)
