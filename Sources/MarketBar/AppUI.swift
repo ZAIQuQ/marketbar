@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import OSLog
 import TickerCore
 import Darwin
 
@@ -9,7 +8,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let store = MarketStore()
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
-    private var checkedLiveTitle = false
     private var timer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var terminationSignal: DispatchSourceSignal?
@@ -86,12 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ($0 as NSString).size(withAttributes: [.font: button.font ?? NSFont.menuBarFont(ofSize: 12)]).width <= max(155, width * 0.63)
         }
         if button.title != title { button.title = title }
-        if !checkedLiveTitle, let first = symbols.first, let quote = store.quotes[first],
-           quote.source == .stream, let displayed = button.title.components(separatedBy: " ").first,
-           displayed == Instrument.menuLabels(symbols).first {
-            checkedLiveTitle = true
-            Logger(subsystem: "local.leoping.MarketBar", category: "Menu").notice("Live menu label: \(displayed, privacy: .public)")
-        }
         button.toolTip = "MarketBar · " + store.connectionText + "\n◌ 未连接 · ≈ 快照 · 旧 超过 60 秒未更新"
     }
 }
@@ -123,7 +115,7 @@ struct TickerPanel: View {
             if editing {
                 TextField("输入代码，用逗号或空格分隔", text: $input, axis: .vertical)
                     .lineLimit(3...7).onChange(of: input) { _ in error = nil }
-                Text("最多 12 个品种。例如 AMD、BTC-USDT（现货）、BTW-USDT-SWAP（永续）。")
+                Text("最多 12 个品种。美股可直接填 AMD、NVDA，其他品种请填数据源的完整代码。")
                     .foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.red) }
                 Spacer()

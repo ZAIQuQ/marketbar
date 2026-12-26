@@ -8,16 +8,11 @@ MarketBar shows live prices in the Mac menu bar. Click it to see your full watch
 
 Click **编辑自选** to edit up to 12 symbols separated by spaces or commas. Use the pin beside each row to show or hide that price in the menu bar.
 
-| Input | Instrument | Menu label |
-| --- | --- | --- |
-| `AMD` | US stock | AMD |
-| `BTC-USDT` or `BTCUSDT` | Spot | BTC |
-| `BTW-USDT-SWAP` or `BTWUSDT` | Perpetual | BTW |
-| `SOXL-USDT-SWAP` or `SOXLUSDT` | Perpetual | SOXL |
+For example, enter `AAPL, MSFT, NVDA`, save the list, then pin the prices you want to see. See [data sources](docs/DATA_SOURCES.md) for other symbol formats.
 
-When labels collide, spot prices get a `·S` suffix and perpetuals get `·P`. Stock symbols stay unchanged. A count such as `+2` means two additional prices are available in the popover. The editor shows full identifiers.
+The menu bar uses compact labels. When two labels match, a suffix distinguishes the instruments while stock symbols stay unchanged. A count such as `+2` means two more prices are available in the popover. The editor shows full identifiers.
 
-`◌` indicates a disconnected feed, `≈` a snapshot and `旧` a quote older than 60 seconds. See [data sources](docs/DATA_SOURCES.md).
+`◌` indicates a disconnected feed, `≈` a snapshot and `旧` a quote older than 60 seconds. Your watchlist and preferences stay on your Mac. Quote requests send each symbol to its data provider.
 
 ## Install from source
 
