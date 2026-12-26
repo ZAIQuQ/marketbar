@@ -58,7 +58,7 @@ while read -r marketbar_pid marketbar_command; do
         kill -TERM "$marketbar_pid" 2>/dev/null || true
     fi
 done < <(ps -axww -o pid=,comm=)
-# The app handles SIGTERM by flushing its archive and completing normal quit.
+# The app handles SIGTERM by closing its streams.
 marketbar_deadline=$((SECONDS + 10))
 for marketbar_pid in ${marketbar_pids[@]+"${marketbar_pids[@]}"}; do
     while target_is_running "$marketbar_pid"; do
@@ -76,6 +76,6 @@ if [[ -e "$marketbar_destination" ]]; then
 fi
 mv "$marketbar_stage/MarketBar.app" "$marketbar_destination"
 marketbar_installed=1
-open "$marketbar_destination"
+open -g "$marketbar_destination"
 printf 'Installed: %s\n' "$marketbar_destination"
 if [[ -n "$marketbar_backup" ]]; then printf 'Previous app: %s\n' "$marketbar_backup"; fi

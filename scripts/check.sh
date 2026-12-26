@@ -11,11 +11,8 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 1
 fi
 
-# Build both executables once. All three suites use fixed data or temporary
-# files; none calls a live market-data endpoint or touches the user's archive.
 swift build
 marketbar_bin_dir="$(swift build --show-bin-path)"
 "$marketbar_bin_dir/TickerCoreTests"
 "$marketbar_bin_dir/MarketBar" --self-test
-"$marketbar_bin_dir/MarketBar" --archive-test
 printf 'All offline checks passed.\n'

@@ -2,50 +2,33 @@
 <h1 align="center">MarketBar</h1>
 <p align="center"><a href="README.md" lang="zh-CN">简体中文</a> · <strong>English</strong></p>
 
-Follow a watchlist in your Mac’s menu bar. Click a price to open a line or one-minute candlestick chart. Hover over a minute to see its closing price and percentage change.
+MarketBar shows live prices in the Mac menu bar. Click it to see your full watchlist, percentage changes and quote times. The interface is in Simplified Chinese.
 
-**[MarketBar.dmg](https://github.com/ZAIQuQ/marketbar/releases/latest/download/MarketBar.dmg)** · macOS 13+ · Apple Silicon / Intel
+## Watchlist
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-chart-dark.png">
-  <img src="docs/images/demo-chart.png" width="760" alt="A one-minute chart for the fictional DEMO instrument. The crosshair shows a sample closing price and percentage change.">
-</picture>
+Click **编辑自选** to edit up to 12 symbols separated by spaces or commas. Use the pin beside each row to show or hide that price in the menu bar.
 
-## Your watchlist
+| Input | Instrument | Menu label |
+| --- | --- | --- |
+| `AMD` | US stock | AMD |
+| `BTC-USDT` or `BTCUSDT` | Spot | BTC |
+| `BTW-USDT-SWAP` or `BTWUSDT` | Perpetual | BTW |
+| `SOXL-USDT-SWAP` or `SOXLUSDT` | Perpetual | SOXL |
 
-Click a menu bar price and use the sliders button to edit your watchlist. The rectangle beside the bell lets you choose which prices appear in the menu bar. The app’s controls are in Simplified Chinese.
+When labels collide, spot prices get a `·S` suffix and perpetuals get `·P`. Stock symbols stay unchanged. A count such as `+2` means two additional prices are available in the popover. The editor shows full identifiers.
 
-Add up to 12 US stocks, OKX spot pairs or USDT perpetual swaps. Enter a ticker for a stock, the full trading pair for spot, or the contract code ending in `-SWAP` for a perpetual.
+`◌` indicates a disconnected feed, `≈` a snapshot and `旧` a quote older than 60 seconds. See [data sources](docs/DATA_SOURCES.md).
 
-## Charts and alerts
+## Install from source
 
-**US stocks** have separate premarket, regular and after-hours views. Charts use New York trading dates and show the change from the previous close. By default, a stock leaves the menu bar when trading closes and returns when trading resumes.
-
-**OKX charts** show one-minute candles over rolling windows from 30 minutes to 24 hours. The time axis uses your Mac’s local time. The watchlist shows the rolling 24-hour change. The chart measures change from the UTC day’s open.
-
-**Market alerts** are available from the bell. The panel shows the supported instrument and settings. Qualifying price and volume changes appear in the menu bar and can trigger a silent macOS notification. [Alert settings (Chinese)](docs/ALERTS.md)
-
-US quotes use an unofficial Yahoo Finance feed. Coverage and latency vary by session. OKX quotes come from the exchange’s public feed. Minute records are stored on your Mac and are available offline. [Data sources and storage (Chinese)](docs/DATA_SOURCES.md)
-
-<details>
-<summary><strong>Build from source and development commands</strong></summary>
-
-Requires macOS 13 or later and Swift 5.9 or later. Install the Xcode Command Line Tools with `xcode-select --install` if needed.
+On macOS 13 or later with Swift 5.9 or newer, run these commands from the repository root.
 
 ```sh
-git clone https://github.com/ZAIQuQ/marketbar.git
-cd marketbar
+bash scripts/check.sh
 bash scripts/install.sh
 ```
 
-The script backs up the previous app, installs to `~/Applications/MarketBar.app` and opens it. To build without installing, run `bash scripts/build-app.sh`.
-
-- Build the universal disk image with `bash scripts/package-release.sh`. The output is `dist/MarketBar.dmg`.
-- Offline checks: `bash scripts/check.sh`
-- Live feed diagnostics: `swift run MarketBar --diagnose`
-- Render the app preview: `swift run MarketBar --preview docs/images`
-
-</details>
+The installer launches `~/Applications/MarketBar.app` with your existing watchlist and pins. Previous history files stay on disk. Run `bash scripts/build-app.sh` to build without installing.
 
 ## Star History
 

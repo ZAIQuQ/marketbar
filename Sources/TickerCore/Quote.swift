@@ -50,27 +50,14 @@ public struct PriceQuote: Equatable {
     public let session: TradingSession
     public let source: QuoteSource
     public let changePercent: Double?
-    /// False when the timestamp describes ticker-message generation rather
-    /// than a trade execution (for example OKX's bid/ask-triggered ticker).
-    public let recordsPriceSample: Bool
-    public let tradeID: String?
-    public let sizeContracts: Double?
-    /// Executed spot quantity in the base asset (e.g. BTC), never contracts.
-    public let sizeBase: Double?
-
     public init(symbol: String, price: Double, timestamp: Date, session: TradingSession,
-                source: QuoteSource, changePercent: Double? = nil, recordsPriceSample: Bool = true,
-                tradeID: String? = nil, sizeContracts: Double? = nil, sizeBase: Double? = nil) {
+                source: QuoteSource, changePercent: Double? = nil) {
         self.symbol = symbol
         self.price = price
         self.timestamp = timestamp
         self.session = session
         self.source = source
         self.changePercent = changePercent
-        self.recordsPriceSample = recordsPriceSample
-        self.tradeID = tradeID
-        self.sizeContracts = sizeContracts
-        self.sizeBase = sizeBase
     }
 }
 
@@ -99,6 +86,7 @@ public enum Watchlist {
             switch raw {
             case "NVIDIA": symbol = "NVDA"
             case "SOXLUSDT": symbol = "SOXL-USDT-SWAP"
+            case "BTWUSDT": symbol = "BTW-USDT-SWAP"
             case "BTCUSDT": symbol = "BTC-USDT"
             default: symbol = raw
             }

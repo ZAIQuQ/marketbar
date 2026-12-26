@@ -68,3 +68,29 @@ extension Instrument {
         value.formatted(.number.precision(.fractionLength(digits)))
     }
 }
+
+extension Instrument {
+    /// Keep each feed's full ID for routing. Disambiguate only visible collisions.
+    public static func menuLabels(_ symbols: [String]) -> [String] {
+        let bases = symbols.map { symbol -> String in
+            if isOKXPerpetual(symbol) { return String(symbol.dropLast(10)) }
+            if isOKXSpot(symbol) { return String(symbol.dropLast(5)) }
+            return symbol
+        }
+        let counts = Dictionary(grouping: bases, by: { $0 })
+        return zip(symbols, bases).map { symbol, base in
+            guard counts[base]?.count != 1, isOKX(symbol) else { return base }
+            return base + (isOKXSpot(symbol) ? "·S" : "·P")
+        }
+    }
+
+    public static func menuTitle(_ parts: [String], fits: (String) -> Bool) -> String {
+        guard !parts.isEmpty else { return "MarketBar" }
+        for n in (1...parts.count).reversed() {
+            let suffix = n == parts.count ? "" : "  +\(parts.count - n)"
+            let title = parts.prefix(n).joined(separator: "  ") + suffix
+            if fits(title) || n == 1 { return title }
+        }
+        return "MarketBar"
+    }
+}

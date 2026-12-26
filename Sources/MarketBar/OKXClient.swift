@@ -1,15 +1,11 @@
 import Foundation
 import TickerCore
 
-/// Public market data only. Ticker snapshots and executed trades deliberately
-/// have separate callbacks: a ticker's generation time is not a trade time.
 @MainActor
 final class OKXClient {
     private let onTicker: (OKXTicker) -> Void
-    private let onTrades: ([PriceQuote]) -> Void
     private let onStatus: (Bool, String) -> Void
     private let onError: (String, String) -> Void
-    private let onReadiness: ((String, Bool, String) -> Void)?
     private let session: URLSession
 
     private struct Subscription: Hashable {
@@ -37,19 +33,13 @@ final class OKXClient {
     private var pingTask: Task<Void, Never>?
     private var heartbeat = TransportHeartbeat(now: 0)
     private var disconnectReason: String?
-    private var lastReadiness: [String: (ready: Bool, reason: String)] = [:]
-    private var connectionAttempt = 0
 
     init(onTicker: @escaping (OKXTicker) -> Void,
-         onTrades: @escaping ([PriceQuote]) -> Void,
          onStatus: @escaping (Bool, String) -> Void,
-         onError: @escaping (String, String) -> Void,
-         onReadiness: ((String, Bool, String) -> Void)? = nil) {
+         onError: @escaping (String, String) -> Void) {
         self.onTicker = onTicker
-        self.onTrades = onTrades
         self.onStatus = onStatus
         self.onError = onError
-        self.onReadiness = onReadiness
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
@@ -76,13 +66,12 @@ final class OKXClient {
         symbols = valid
         guard !valid.isEmpty else { return }
         requested = Set(valid.flatMap { symbol in
-            [Subscription(symbol: symbol, channel: "tickers"), Subscription(symbol: symbol, channel: "trades")]
+            [Subscription(symbol: symbol, channel: "tickers")]
         })
         // One request per instrument lets id-only errors remain scoped to that
-        // instrument; each request contains both channels and is sent once.
+        // instrument; each request contains the ticker channel and is sent once.
         requestIDs = Dictionary(uniqueKeysWithValues: valid.enumerated().map { index, symbol in
-            ("m\(index)", [Subscription(symbol: symbol, channel: "tickers"),
-                           Subscription(symbol: symbol, channel: "trades")])
+            ("m\(index)", [Subscription(symbol: symbol, channel: "tickers")])
         })
         running = true
         generation &+= 1
@@ -102,7 +91,6 @@ final class OKXClient {
         pingTask = nil
         socket = nil
         acknowledged.removeAll()
-        for symbol in symbols { publishReadiness(symbol) }
         publishStatus(false, "OKX 已暂停")
     }
 
@@ -131,7 +119,6 @@ final class OKXClient {
             } else if requested.filter({ $0.symbol == value }).allSatisfy({ acknowledged.contains($0) }) {
                 reportError(value, "")
             }
-            publishReadiness(value)
         }
         let ready = !acknowledged.isEmpty
         if !channelErrors.isEmpty {
@@ -149,31 +136,19 @@ final class OKXClient {
     }
 
     private func isReady(_ symbol: String) -> Bool {
-        TransportReadiness.isReady(required: ["tickers", "trades"],
+        TransportReadiness.isReady(required: ["tickers"],
             acknowledged: Set(acknowledged.filter { $0.symbol == symbol }.map(\.channel)),
             failed: Set(channelErrors.keys.filter { $0.symbol == symbol }.map(\.channel)))
     }
 
-    private func publishReadiness(_ symbol: String) {
-        let ready = running && isReady(symbol)
-        let reason = !running ? "OKX 已暂停" : ready ? "OKX 报价与成交已就绪"
-            : channelErrors.filter { $0.key.symbol == symbol }.map(\.value).sorted().first ?? "OKX 正在确认报价与成交订阅"
-        guard lastReadiness[symbol]?.ready != ready || lastReadiness[symbol]?.reason != reason else { return }
-        lastReadiness[symbol] = (ready, reason)
-        RuntimeDiagnostics.shared.record(category: "okx_public", event: ready ? "subscription_ready" : "subscription_pending",
-            fields: ["symbol": symbol, "ready": ready, "generation": generation, "attempt": connectionAttempt])
-        onReadiness?(symbol, ready, reason)
-    }
 
     private func notePendingTimeouts(elapsed: TimeInterval) {
         for symbol in symbols {
-            let missing = TransportReadiness.timedOut(required: ["tickers", "trades"],
+            let missing = TransportReadiness.timedOut(required: ["tickers"],
                 acknowledged: Set(acknowledged.filter { $0.symbol == symbol }.map(\.channel)),
                 failed: Set(channelErrors.keys.filter { $0.symbol == symbol }.map(\.channel)), elapsed: elapsed)
             for channel in missing {
-                channelErrors[Subscription(symbol: symbol, channel: channel)] = "OKX \(channel == "trades" ? "成交" : "报价")订阅确认超时"
-                RuntimeDiagnostics.shared.record(category: "okx_public", event: "subscription_timeout",
-                    fields: ["symbol": symbol, "channel": channel, "elapsed": elapsed, "attempt": connectionAttempt])
+                channelErrors[Subscription(symbol: symbol, channel: channel)] = "OKX 报价订阅确认超时"
             }
             if !missing.isEmpty { publishSubscriptionState(for: symbol) }
         }
@@ -185,10 +160,6 @@ final class OKXClient {
             acknowledged.removeAll()
             channelErrors.removeAll()
             disconnectReason = nil
-            connectionAttempt += 1
-            for symbol in symbols { publishReadiness(symbol) }
-            RuntimeDiagnostics.shared.record(category: "okx_public", event: "connecting",
-                fields: ["generation": token, "attempt": connectionAttempt])
             publishStatus(false, failures == 0 ? "OKX 正在连接…" : "OKX 正在重连…")
             let currentSocket = session.webSocketTask(with: URL(string: "wss://ws.okx.com/ws/v5/public")!)
             currentSocket.maximumMessageSize = 2_097_152
@@ -228,12 +199,6 @@ final class OKXClient {
                 failure = reason
             } catch {
                 failure = Reconnect(reason: disconnectReason ?? "OKX 连接断开")
-                if current(token, socket: currentSocket), !Task.isCancelled {
-                    var fields = RuntimeDiagnostics.errorFields(error)
-                    fields["attempt"] = connectionAttempt
-                    fields["closeCode"] = currentSocket.closeCode.rawValue
-                    RuntimeDiagnostics.shared.record(category: "okx_public", event: "disconnected", fields: fields)
-                }
             }
             guard current(token, socket: currentSocket), !Task.isCancelled else { return }
             watchdogTask?.cancel()
@@ -244,12 +209,8 @@ final class OKXClient {
             socket = nil
             if ProcessInfo.processInfo.systemUptime - began >= 60, !acknowledged.isEmpty { failures = 0 }
             acknowledged.removeAll()
-            for symbol in symbols { publishReadiness(symbol) }
             failures = min(failures + 1, 6)
             let delay = max(failure.minimumDelay, min(pow(2, Double(failures)), 60)) + Double.random(in: 0...1)
-            RuntimeDiagnostics.shared.record(category: "okx_public", event: "reconnect",
-                fields: ["attempt": connectionAttempt, "seconds": delay,
-                         "lastValidAge": ProcessInfo.processInfo.systemUptime - heartbeat.lastValidAt])
             publishStatus(false, "\(failure.reason) · \(Int(delay)) 秒后重连")
             do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             catch { return }
@@ -267,9 +228,6 @@ final class OKXClient {
                 let now = ProcessInfo.processInfo.systemUptime
                 if self.heartbeat.action(at: now) == .reconnect {
                     self.disconnectReason = "OKX 心跳超时"
-                    RuntimeDiagnostics.shared.record(category: "okx_public", event: "heartbeat_timeout",
-                        fields: ["attempt": self.connectionAttempt, "lastValidAge": now - self.heartbeat.lastValidAt,
-                                 "pingAge": now - (self.heartbeat.pingSentAt ?? now), "reason": "ping_deadline"])
                     currentSocket.cancel(with: .goingAway, reason: nil)
                     return
                 }
@@ -288,8 +246,6 @@ final class OKXClient {
                         catch {
                             guard let self, self.current(token, socket: currentSocket) else { return }
                             self.disconnectReason = "OKX 心跳发送失败"
-                            RuntimeDiagnostics.shared.record(category: "okx_public", event: "heartbeat_send_error",
-                                fields: RuntimeDiagnostics.errorFields(error))
                             currentSocket.cancel(with: .goingAway, reason: nil)
                         }
                     }
@@ -328,8 +284,6 @@ final class OKXClient {
                 for key in related {
                     acknowledged.remove(key)
                     channelErrors[key] = detail
-                    RuntimeDiagnostics.shared.record(category: "okx_public", event: "subscription_error",
-                        fields: ["symbol": key.symbol, "channel": key.channel, "apiCode": code, "attempt": connectionAttempt])
                 }
                 publishSubscriptionState()
                 if code == "60014" { throw Reconnect(reason: "OKX 请求限流", minimumDelay: 30) }
@@ -353,20 +307,10 @@ final class OKXClient {
                     markReady(subscription)
                     onTicker(ticker)
                 }
-            case "trades":
-                let trades = try OKXDecoder.trades(data, expectedSymbol: subscription.symbol)
-                if !trades.isEmpty {
-                    markReady(subscription)
-                    onTrades(trades)
-                }
             default: break
             }
         } catch {
-            let message = "OKX \(subscription.channel == "trades" ? "成交" : "报价")格式异常"
-            if channelErrors[subscription] != message {
-                RuntimeDiagnostics.shared.record(category: "okx_public", event: "decode_error",
-                    fields: ["symbol": subscription.symbol, "channel": subscription.channel, "reason": "decoder_rejected"])
-            }
+            let message = "OKX 报价格式异常"
             channelErrors[subscription] = message
             publishSubscriptionState(for: subscription.symbol)
         }

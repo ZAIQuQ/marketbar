@@ -1,3 +1,4 @@
+import TickerCore
 import Foundation
 import Darwin
 
@@ -46,25 +47,25 @@ func XCTUnwrap<T>(_ value: T?, file: StaticString = #filePath, line: UInt = #lin
 @main
 struct CoreTestRunner {
     static func main() {
-        if let flag = CommandLine.arguments.firstIndex(of: "--replay-price-volume") {
-            guard CommandLine.arguments.indices.contains(flag + 1) else {
-                print("Usage: TickerCoreTests --replay-price-volume PATH_TO_LOCAL_FIXTURE.json"); exit(2)
-            }
-            do { try PriceVolumeTests.replay(path: CommandLine.arguments[flag + 1]) }
-            catch { fail("Replay failed: \(error)", file: #filePath, line: #line) }
-            if failureCount > 0 { exit(1) }
-            return
-        }
         let marketHours = EquityHoursTests()
         let decoder = YahooDecoderTests()
         let watchlist = WatchlistTests()
-        let candles = CandleTests()
-        let references = ChartReferenceTests()
         let okx = OKXTests()
         let spot = SpotTests()
-        let anomalies = AnomalyTests()
-        let priceVolume = PriceVolumeTests()
         let tests: [(String, () throws -> Void)] = [
+            ("short labels preserve feed identity", {
+                let ids = try Watchlist.parse("AMD,ANT,BTCUSDT,BTWUSDT,SOXLUSDT,ETH-USDT-SWAP")
+                XCTAssertEqual(ids[3], "BTW-USDT-SWAP")
+                XCTAssertEqual(Instrument.menuLabels(ids), ["AMD","ANT","BTC","BTW","SOXL","ETH"])
+                XCTAssertEqual(Instrument.menuLabels(["BTC","BTC-USDT","BTC-USDT-SWAP"]), ["BTC","BTC·S","BTC·P"])
+                XCTAssertEqual(Instrument.menuLabels(["SOXL","SOXL-USDT-SWAP"]), ["SOXL","SOXL·P"])
+            }),
+            ("menu overflow keeps complete prices", {
+                let parts = ["BTW 4.3000", "ANT 123.45", "BTC 90000.00"]
+                XCTAssertEqual(Instrument.menuTitle(parts) { $0.count < 20 }, "BTW 4.3000  +2")
+                XCTAssertEqual(Instrument.menuTitle(parts) { _ in true }, parts.joined(separator: "  "))
+                XCTAssertEqual(Instrument.menuTitle([]) { _ in true }, "MarketBar")
+            }),
             ("equity extended hours and DST", marketHours.testExtendedHoursBoundariesAndDST),
             ("weekend visibility keeps perpetuals", marketHours.testWeekendDoesNotHidePerpetuals),
             ("fresh trading schedule and stale fallback", marketHours.testFreshScheduleAndStaleFallback),
@@ -82,61 +83,14 @@ struct CoreTestRunner {
             ("invalid charts and symbol mismatch", decoder.testInvalidChartAndSymbolMismatchFailClosed),
             ("watchlist aliases and deduplication", watchlist.testNormalizesAliasesAndDeduplicatesInOrder),
             ("watchlist invalid input", watchlist.testRejectsEmptyInvalidAndOversizedLists),
-            ("candles preserve gaps and reject malformed OHLC", candles.testChartKeepsGapsAndSkipsMalformedOHLC),
-            ("candles merge duplicate current minute", candles.testDuplicateCurrentMinuteAggregatesWithoutDoubleVolume),
-            ("candles validate currency symbol and interval", candles.testChartRejectsWrongCurrencySymbolAndGranularity),
-            ("candles session boundaries and DST", candles.testSessionBoundariesAndDST),
-            ("candles old premarket and early-close uncertainty", candles.testPriorDayPremarketAndEarlyCloseUncertainty),
-            ("candles local event order and no snapshot samples", candles.testLocalSamplesPreserveEventOrderAndIgnoreSnapshots),
-            ("candles remote/local refresh precedence", candles.testRemoteLocalPrecedenceAndOldRefreshRejected),
-            ("candles partial refresh preserves extrema", candles.testPartialRemoteCannotEraseExistingMinuteExtremes),
-            ("candles restore validation and mixed provenance", candles.testRestoreValidatesAndPreservesLiveSamplesAndMixedProvenance),
-            ("candles restored samples without fake volume", candles.testRestoredLocalSamplesCombineWithoutInventingVolume),
-            ("candles completed minute late events", candles.testCompletedMinuteRetainsOHLCWhenLateEventsArrive),
-            ("candles reject future remote rows", candles.testFutureRemoteBarsAreSkipped),
-            ("candles HTTP receipt does not rewind local event", candles.testLaterHTTPResponseDoesNotRewindNewerLocalEvent),
-            ("candles source event order beats HTTP order", candles.testOlderPartialSourceTimeCannotReplaceNewerPartial),
-            ("candles completed coverage remains explicit", candles.testLatePartialCannotReopenCompletedMinuteOrClaimCompletion),
-            ("reference premarket uses prior regular price", references.testPremarketUsesYesterdayRegularPriceInsteadOfOlderPreviousClose),
-            ("reference regular and postmarket prior close", references.testRegularAndPostmarketUseSameDayPriorClose),
-            ("reference rejects mismatched days and ranges", references.testMismatchedDaysAndLongRangeHaveNoReference),
-            ("reference validates baseline currency and symbol", references.testMissingBaselineInvalidPriceCurrencyAndSymbol),
-            ("reference ignores null future bar", references.testNullFutureBarCannotSelectWrongTradingDay),
-            ("reference percent calculation and persistence", references.testPercentChangeAndCodable),
             ("OKX explicit perpetual symbols and alias", okx.testPerpetualWatchlistAliasesDoNotChangeEquityMeaning),
             ("OKX tick price precision", okx.testTickPricePrecision),
             ("OKX display units and UTC partition", okx.testPerpetualDisplayCurrencyAndUTCPartition),
-            ("OKX observed ticker and UTC open", okx.testObservedTickerHasMessageTimestampAndUTCOpenReference),
-            ("OKX tickers never generate candle samples", okx.testBidAskTickerUpdatesNeverGeneratePriceSamples),
+            ("OKX observed ticker timestamp", okx.testObservedTickerHasMessageTimestamp),
+            ("OKX bid update preserves last price", okx.testBidAskTickerUpdatesKeepLastPrice),
             ("OKX errors and instrument mismatches", okx.testTickerRejectsProviderErrorsAndWrongInstrument),
-            ("OKX executions generate local samples", okx.testTradesUseExecutionTimeAndCreateLocalSamples),
-            ("OKX candle confirmation and invalid rows", okx.testCandlesDecodeConfirmationAndSkipInvalidRows),
-            ("OKX final candle precedence and restore", okx.testOKXFinalFlagControlsCompletionAndLaterPartialCannotReopen),
-            ("OKX current candle upserts", okx.testOKXCurrentMinuteUpsertsAndOlderResponseIsIgnored),
-            ("OKX model additions preserve legacy JSON", okx.testLegacyReferenceAndCandleJSONStillDecode),
             ("spot aliases preserve stocks and perpetuals", spot.testExplicitSpotAliasPreservesBareStockAndPerpetualSymbols),
             ("spot ticker rejects contract mismatches", spot.testSpotTickerValidatesSpotTypeAndCannotBecomePerpetual),
-            ("spot executions keep base units and dedup", spot.testSpotExecutionsUseDeduplicatedBaseQuantityOnly),
-            ("spot candles and legacy cache compatibility", spot.testSpotCandleVolumeAndLegacyCacheCompatibility),
-            ("spot is excluded from perpetual alert strategy", spot.testSpotCannotEnterPerpetualAnomalyStrategy),
-            ("monitor sustained move and confirmation", anomalies.testSustainedMoveNeedsWarmupAndFiveSecondsConfirmation),
-            ("monitor isolated outliers and noisy flat", anomalies.testIsolatedOutlierAndNoisyFlatNeverConfirm),
-            ("monitor duplicate trades and ticker-only updates", anomalies.testTickerUpdatesAndDuplicateExecutionCannotCreateConfirmation),
-            ("monitor stale spread sparse and reconnect reset", anomalies.testStaleWideSpreadSparseAndResetFailClosed),
-            ("monitor backfill and future executions rejected", anomalies.testCachedOrFutureExecutionsCannotPrefillWarmup),
-            ("monitor tolerates small exchange clock lead", anomalies.testSmallExchangeClockLeadDoesNotCancelConfirmation),
-            ("monitor quiet execution gaps keep valid history", anomalies.testQuietExecutionGapPreservesWindowWithoutTreatingItAsDisconnect),
-            ("monitor cooldown and confirmed escalation", anomalies.testCooldownSuppressesRepeatsButAllowsConfirmedEscalation),
-            ("monitor configurable direction and rewarm", anomalies.testDirectionChangesRequireFreshWarmup),
-            ("monitor independent direction cooldowns", anomalies.testOppositeDirectionsHaveIndependentCooldowns),
-            ("monitor adaptive volatility and exclusion window", anomalies.testVolatilityRaisesThresholdAndExcludesCurrentWindow),
-            ("monitor incomplete future and gapped baseline", anomalies.testPartialMixedFutureAndGappedBaselineAreNotEvidence),
-            ("monitor fixed floor opt-out preserves warmup", anomalies.testFixedThresholdOptOutStillNeedsLiveWarmup),
-            ("monitor configuration and BBO parsing", anomalies.testConfigurationAndBidAskParsing),
-            ("minute price/volume catches both directions", priceVolume.testMinutePriceVolumeIsBothDirectionsAndDoesNotMedianAwayBurst),
-            ("minute volume is causal and not extrapolated", priceVolume.testPartialVolumeIsNotTimeExtrapolatedAndFinalFutureVolumeCannotLeak),
-            ("two-minute volume uses an outside-window baseline", priceVolume.testTwoMinuteVolumeUsesPreviousPlusCurrentAndOutsideBaseline),
-            ("trade contract volume dedup and legacy configuration", priceVolume.testExecutionContractVolumeDeduplicatesIDsAndLegacyModelsDecode)
         ]
         for (name, test) in tests {
             let before = failureCount
