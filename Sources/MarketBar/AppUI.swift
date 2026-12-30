@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import TickerCore
 import Darwin
+import OSLog
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -9,6 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var timer: Timer?
+    private var activity: NSObjectProtocol?
+    private var screenAwake = true
+    private var measure = CommandLine.arguments.contains("--measure-refresh")
+    private var samples: [(local: Double, total: Double)] = []
     private var workspaceObservers: [NSObjectProtocol] = []
     private var terminationSignal: DispatchSourceSignal?
 
@@ -22,8 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
         popover.contentSize = NSSize(width: 360, height: 420)
         popover.contentViewController = NSHostingController(rootView: TickerPanel(store: store))
-        timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.updateTitle() }
+        store.menuChanged = { [weak self] quote, received in
+            self?.updateTitle(trigger: quote, received: received)
+        }
+        timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.updateTitle()
+                if self?.screenAwake == true { self?.store.recoverMenuIfNeeded(at: Date()) }
+            }
         }
         RunLoop.main.add(timer!, forMode: .common)
         let center = NSWorkspace.shared.notificationCenter
@@ -33,6 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.store.reconnect() }
         })
+        for (event, awake) in [(NSWorkspace.screensDidSleepNotification, false),
+                               (NSWorkspace.screensDidWakeNotification, true)] {
+            workspaceObservers.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.screenAwake = awake
+                    self?.updateTitle()
+                }
+            })
+        }
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
             RunLoop.main.perform(inModes: [.common]) {
@@ -49,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         store.stop()
         timer?.invalidate()
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         terminationSignal?.cancel()
         terminationSignal = nil
@@ -68,14 +89,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
-    private func updateTitle() {
+    private func updateTitle(trigger: PriceQuote? = nil, received: Date = Date()) {
         guard let button = statusItem.button else { return }
         let now = Date()
         let symbols = store.menuSymbols(at: now)
+        let live = screenAwake && !symbols.isEmpty
+        if live && activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                            reason: "Update visible menu quotes")
+        } else if !live, let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
         let parts = zip(symbols, Instrument.menuLabels(symbols)).map { symbol, name in
             let prefix = store.isConnected(symbol: symbol) ? "" : "◌ "
             guard let quote = store.quotes[symbol] else { return "\(prefix)\(name) —" }
-            let marker = now.timeIntervalSince(quote.timestamp) > 60 ? "·旧" : quote.source == .snapshot ? "≈" : ""
+            let age = now.timeIntervalSince(quote.timestamp)
+            let marker: String
+            if age > 60 { marker = "·旧" }
+            else if Instrument.isOKX(symbol), age >= 4 { marker = "·\(Int(age))s" }
+            else { marker = quote.source == .snapshot ? "≈" : "" }
             return "\(prefix)\(name) \(store.displayPrice(quote))\(marker)"
         }
         let screen = button.window?.screen ?? NSScreen.main
@@ -83,8 +116,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let title = Instrument.menuTitle(parts) {
             ($0 as NSString).size(withAttributes: [.font: button.font ?? NSFont.menuBarFont(ofSize: 12)]).width <= max(155, width * 0.63)
         }
-        if button.title != title { button.title = title }
-        button.toolTip = "MarketBar · " + store.connectionText + "\n◌ 未连接 · ≈ 快照 · 旧 超过 60 秒未更新"
+        if button.title != title {
+            button.title = title
+            if measure, let trigger, trigger.source == .stream, symbols.first == trigger.symbol,
+               button.title == title {
+                let written = Date()
+                samples.append((written.timeIntervalSince(received), written.timeIntervalSince(trigger.timestamp)))
+                if samples.count == 30 {
+                    measure = false
+                    let local = samples.map { $0.local * 1000 }.sorted()
+                    let total = samples.map { $0.total * 1000 }.sorted()
+                    let summary = String(format: "30 writes ms local median %.2f p95 %.2f; source median %.1f p95 %.1f max %.1f",
+                                         local[14], local[28], total[14], total[28], total[29])
+                    Logger(subsystem: "MarketBar", category: "Refresh").notice("\(summary, privacy: .public)")
+                    samples.removeAll()
+                }
+            }
+        }
+        button.toolTip = "MarketBar · " + store.connectionText + "\n◌ 未连接 · ≈ 快照 · 4s 距上次报价 4 秒 · 旧 超过 60 秒未更新"
     }
 }
 
@@ -172,8 +221,10 @@ struct TickerPanel: View {
                             Text("更新异常").help(message)
                         } else if now.timeIntervalSince(quote.timestamp) > 60 {
                             Text("旧报价")
+                        } else if Instrument.isOKX(symbol), now.timeIntervalSince(quote.timestamp) >= 4 {
+                            Text("暂无新报价")
                         } else if quote.source == .snapshot { Text("快照") }
-                        Text(quote.timestamp, style: .time)
+                        Text(quote.timestamp, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second()).monospacedDigit()
                     }.font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(store.symbolErrors[symbol] ?? "等待报价").font(.caption)

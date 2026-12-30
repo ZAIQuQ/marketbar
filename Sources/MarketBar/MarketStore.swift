@@ -13,8 +13,10 @@ final class MarketStore: ObservableObject {
     @Published private(set) var quotes: [String: PriceQuote] = [:]
     @Published private(set) var connectionText = "尚未连接"
     @Published private(set) var connected = false
-    @Published private(set) var receivedAt: [String: Date] = [:]
-    @Published private(set) var deliveryLag: [String: TimeInterval] = [:]
+    // The status item must not wait for the next clock tick.
+    var menuChanged: ((PriceQuote?, Date) -> Void)?
+    private var nextRecovery = Date.distantPast
+    private var recoveryTask: Task<Void, Never>?
     @Published private(set) var symbolErrors: [String: String] = [:]
 
     private let defaults: UserDefaults
@@ -68,6 +70,7 @@ final class MarketStore: ObservableObject {
         guard selection != selectedMenuSymbols else { return }
         selectedMenuSymbols = selection
         defaults.set(selection, forKey: "MarketBar.menuSymbols")
+        menuChanged?(nil, now)
     }
 
     func watchlistSymbols(at now: Date) -> [String] {
@@ -141,6 +144,7 @@ final class MarketStore: ObservableObject {
                 guard isCurrent(token), !Task.isCancelled else { return }
                 if tickDigits[symbol] != digits {
                     tickDigits[symbol] = digits
+                    menuChanged?(nil, Date())
                     defaults.set(digits, forKey: "MarketBar.tickDigits." + symbol)
                 }
                 delay = 3600
@@ -153,6 +157,7 @@ final class MarketStore: ObservableObject {
     func start() {
         guard !running else { return }
         running = true
+        nextRecovery = Date().addingTimeInterval(4)
         generation &+= 1
         let token = generation
         if defaults === UserDefaults.standard {
@@ -203,6 +208,9 @@ final class MarketStore: ObservableObject {
         streamTask?.cancel()
         keepaliveTask?.cancel()
         pollingTask?.cancel()
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        nextRecovery = .distantPast
         snapshotTask?.cancel()
         okxClient?.stop()
         okxClient = nil
@@ -239,10 +247,9 @@ final class MarketStore: ObservableObject {
         }
         let selected = Set(normalized)
         quotes = quotes.filter { selected.contains($0.key) }
-        receivedAt = receivedAt.filter { selected.contains($0.key) }
-        deliveryLag = deliveryLag.filter { selected.contains($0.key) }
         symbolErrors = symbolErrors.filter { selected.contains($0.key) }
         if wasRunning { start() }
+        menuChanged?(nil, Date())
     }
 
     func refreshSnapshots() {
@@ -282,20 +289,60 @@ final class MarketStore: ObservableObject {
         guard symbols.contains(quote.symbol), quote.price.isFinite, quote.price > 0,
               quote.timestamp.timeIntervalSince1970.isFinite,
               quote.timestamp <= received.addingTimeInterval(30) else { return false }
-        if let previous = quotes[quote.symbol] {
+        let old = quotes[quote.symbol]
+        if let previous = old {
             guard quote.timestamp >= previous.timestamp else { return false }
             if quote.timestamp == previous.timestamp,
                previous.source == .stream, quote.source == .snapshot { return false }
         }
         quotes[quote.symbol] = quote
-        receivedAt[quote.symbol] = received
-        if quote.source == .stream {
-            deliveryLag[quote.symbol] = received.timeIntervalSince(quote.timestamp)
+        if quote.source == .stream, symbolErrors[quote.symbol] != okxStreamErrors[quote.symbol] {
             symbolErrors[quote.symbol] = okxStreamErrors[quote.symbol]
-        } else {
-            deliveryLag[quote.symbol] = nil
+        }
+        if old?.price != quote.price || old?.source != quote.source ||
+            received.timeIntervalSince(old?.timestamp ?? .distantPast) > 3 {
+            if (selectedMenuSymbols ?? symbols).contains(quote.symbol) {
+                menuChanged?(quote, received)
+            }
         }
         return true
+    }
+
+    // A healthy sibling subscription can hide a stalled ticker on a shared socket.
+    // Check only visible, stale tickers. Quiet stocks can legitimately go minutes without trades.
+    func recoveryCandidates(at now: Date) -> [String] {
+        menuSymbols(at: now).filter { symbol in
+            guard Instrument.isOKX(symbol) else { return false }
+            return now.timeIntervalSince(quotes[symbol]?.timestamp ?? .distantPast) >= 4
+        }
+    }
+
+    func recoverMenuIfNeeded(at now: Date) {
+        guard running, recoveryTask == nil, now >= nextRecovery else { return }
+        let stale = recoveryCandidates(at: now)
+        guard !stale.isEmpty else { return }
+        nextRecovery = now.addingTimeInterval(10)
+        let token = generation
+        let client = session
+        recoveryTask = Task { [weak self] in
+            await withTaskGroup(of: SnapshotResult.self) { group in
+                for symbol in stale {
+                    group.addTask { await Self.fetchOKXSnapshot(symbol: symbol, session: client) }
+                }
+                for await result in group {
+                    guard let self, self.isCurrent(token), !Task.isCancelled else {
+                        group.cancelAll()
+                        return
+                    }
+                    let received = Date()
+                    if self.menuSymbols(at: received).contains(result.symbol), let quote = result.quote {
+                        self.ingest(quote, received: received)
+                    }
+                }
+            }
+            guard let self, self.isCurrent(token) else { return }
+            self.recoveryTask = nil
+        }
     }
 
     private func isCurrent(_ token: UInt64) -> Bool {
