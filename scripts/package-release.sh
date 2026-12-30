@@ -22,7 +22,7 @@ if [[ ! -f "$marketbar_plist" || ! -x "$marketbar_binary" ]]; then
 fi
 plutil -lint "$marketbar_plist" >/dev/null
 codesign --verify --deep --strict "$marketbar_app"
-if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$marketbar_plist")" != local.leoping.MarketBar ||
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$marketbar_plist")" != io.github.ZAIQuQ.MarketBar ||
       "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$marketbar_plist")" != MarketBar ]]; then
     printf 'Unexpected application bundle identity.\n' >&2
     exit 1

@@ -15,4 +15,6 @@ swift build
 marketbar_bin_dir="$(swift build --show-bin-path)"
 "$marketbar_bin_dir/TickerCoreTests"
 "$marketbar_bin_dir/MarketBar" --self-test
+swiftc -parse-as-library Sources/MarketBar/PreferenceMigration.swift scripts/check-preferences.swift -o "$marketbar_bin_dir/PreferenceChecks"
+"$marketbar_bin_dir/PreferenceChecks"
 printf 'All offline checks passed.\n'

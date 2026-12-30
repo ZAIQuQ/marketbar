@@ -39,26 +39,34 @@ if [[ "${1:-}" == "--universal" ]]; then
         marketbar_triple="$marketbar_arch-apple-macosx13.0"
         swift build -c release --triple "$marketbar_triple" --product MarketBar
         marketbar_bin_dir="$(swift build -c release --triple "$marketbar_triple" --show-bin-path)"
-        marketbar_slices+=("$marketbar_bin_dir/MarketBar")
+        # Some SwiftPM versions reuse the product path for the next architecture.
+        marketbar_slice="$marketbar_stage/MarketBar-$marketbar_arch"
+        cp "$marketbar_bin_dir/MarketBar" "$marketbar_slice"
+        /usr/bin/strip -S -x "$marketbar_slice"
+        marketbar_slices+=("$marketbar_slice")
     done
     /usr/bin/lipo -create "${marketbar_slices[@]}" -output "$marketbar_executable"
-    /usr/bin/lipo "$marketbar_executable" -verify_arch arm64 x86_64
+    case "$(/usr/bin/lipo -archs "$marketbar_executable")" in
+        "arm64 x86_64"|"x86_64 arm64") ;;
+        *) echo "Missing architecture in universal build" >&2; exit 1 ;;
+    esac
 else
     swift build -c release --product MarketBar
     marketbar_bin_dir="$(swift build -c release --show-bin-path)"
     cp "$marketbar_bin_dir/MarketBar" "$marketbar_executable"
+    /usr/bin/strip -S -x "$marketbar_executable"
 fi
 cat > "$marketbar_app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.leoping.MarketBar</string>
+<key>CFBundleIdentifier</key><string>io.github.ZAIQuQ.MarketBar</string>
 <key>CFBundleName</key><string>MarketBar</string>
 <key>CFBundleDisplayName</key><string>MarketBar 行情</string>
 <key>CFBundleExecutable</key><string>MarketBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.0</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>0.8.1</string>
+<key>CFBundleVersion</key><string>14</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

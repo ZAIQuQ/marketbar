@@ -45,6 +45,7 @@ enum MarketBar {
             return
         }
         let app = NSApplication.shared
+        PreferenceMigration.run()
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }

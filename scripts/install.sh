@@ -15,7 +15,7 @@ if [[ ! -x "$marketbar_source/Contents/MacOS/MarketBar" ]]; then
     printf 'No built app found. Run bash scripts/build-app.sh first.\n' >&2
     exit 1
 fi
-if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$marketbar_source/Contents/Info.plist")" != "local.leoping.MarketBar" ]]; then
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$marketbar_source/Contents/Info.plist")" != "io.github.ZAIQuQ.MarketBar" ]]; then
     printf 'Unexpected application bundle identifier.\n' >&2
     exit 1
 fi
