@@ -3,26 +3,30 @@ name: macOS checks
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
+  release:
+    types: [released]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   check:
-    name: Offline checks (${{ matrix.runner }})
+    name: ${{ github.event_name == 'push' && 'Quick checks' || 'Compatibility checks' }} (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        # A branch push needs only one native test run. Never use a self-hosted runner.
+        runner: ${{ fromJSON(github.event_name == 'push' && '["macos-15-intel"]' || '["macos-15-intel","macos-15"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    env:
+      FULL_CHECK: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,12 +36,15 @@ jobs:
         run: swift --version
       - name: Run offline checks
         run: bash scripts/check.sh
-      - name: Build app bundle
-        if: matrix.runner == 'macos-15-intel'
-        run: bash scripts/build-app.sh
-      - name: Build universal disk image
-        if: matrix.runner == 'macos-15'
+      - name: Verify native Intel release build
+        if: env.FULL_CHECK == 'true' && matrix.runner == 'macos-15-intel'
+        run: |
+          bash scripts/build-app.sh
+          dist/MarketBar.app/Contents/MacOS/MarketBar --self-test
+      - name: Verify universal build and disk image on Apple Silicon
+        if: env.FULL_CHECK == 'true' && matrix.runner == 'macos-15'
         run: |
           bash scripts/package-release.sh
+          dist/MarketBar.app/Contents/MacOS/MarketBar --self-test
           cd dist
           shasum -a 256 -c MarketBar.dmg.sha256
