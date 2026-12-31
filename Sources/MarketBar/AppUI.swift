@@ -102,14 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self.activity = nil
         }
         let parts = zip(symbols, Instrument.menuLabels(symbols)).map { symbol, name in
-            let prefix = store.isConnected(symbol: symbol) ? "" : "◌ "
-            guard let quote = store.quotes[symbol] else { return "\(prefix)\(name) —" }
-            let age = now.timeIntervalSince(quote.timestamp)
-            let marker: String
-            if age > 60 { marker = "·旧" }
-            else if Instrument.isOKX(symbol), age >= 4 { marker = "·\(Int(age))s" }
-            else { marker = quote.source == .snapshot ? "≈" : "" }
-            return "\(prefix)\(name) \(store.displayPrice(quote))\(marker)"
+            store.menuPart(symbol, label: name)
         }
         let screen = button.window?.screen ?? NSScreen.main
         let width = screen?.auxiliaryTopRightArea?.width ?? (screen?.frame.width ?? 1200) * 0.35
@@ -133,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             }
         }
-        button.toolTip = "MarketBar · " + store.connectionText + "\n◌ 未连接 · ≈ 快照 · 4s 距上次报价 4 秒 · 旧 超过 60 秒未更新"
+        button.toolTip = "MarketBar · 点开查看行情和连接状态"
     }
 }
 
@@ -194,6 +187,7 @@ struct TickerPanel: View {
     private func row(_ symbol: String, at now: Date) -> some View {
         let pinned = store.isSelectedForMenu(symbol, at: now)
         let closed = store.isStockClosed(symbol, at: now)
+        let health = store.health(symbol, at: now)
         return HStack {
             Button {
                 store.setSelectedForMenu(symbol, selected: !pinned)
@@ -202,6 +196,7 @@ struct TickerPanel: View {
                     .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
                     .frame(width: 24, height: 30)
             }.buttonStyle(.plain).help(pinned ? "从状态栏移除" : "固定到状态栏")
+            SignalBars(health: health)
             VStack(alignment: .leading, spacing: 3) {
                 Text(Instrument.menuLabels([symbol])[0]).font(.headline)
                 Text(Instrument.isOKX(symbol) ? Instrument.marketSession(symbol).label : closed ? "美股 · 休市" : "美股")
@@ -217,13 +212,6 @@ struct TickerPanel: View {
                                 .foregroundStyle(change >= 0 ? Color.green : Color.red)
                                 .help(Instrument.isOKX(symbol) ? "过去 24 小时" : "行情源提供的涨跌幅")
                         }
-                        if let message = store.symbolErrors[symbol] {
-                            Text("更新异常").help(message)
-                        } else if now.timeIntervalSince(quote.timestamp) > 60 {
-                            Text("旧报价")
-                        } else if Instrument.isOKX(symbol), now.timeIntervalSince(quote.timestamp) >= 4 {
-                            Text("暂无新报价")
-                        } else if quote.source == .snapshot { Text("快照") }
                         Text(quote.timestamp, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second()).monospacedDigit()
                     }.font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -238,5 +226,33 @@ struct TickerPanel: View {
             store.setSymbols(try Watchlist.parse(input))
             editing = false
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct SignalBars: View {
+    let health: QuoteHealth
+
+    private var tint: Color {
+        switch health.signal {
+        case .good: return .green
+        case .fair: return .yellow
+        case .poor: return .red
+        case .idle: return .secondary
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(1...3, id: \.self) { level in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(level <= health.signal.rawValue ? tint : Color.secondary.opacity(0.25))
+                    .frame(width: 4, height: CGFloat(4 * level + 1))
+            }
+        }
+        .frame(width: 20, height: 26)
+        .contentShape(Rectangle())
+        .help(health.detail)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(health.detail))
     }
 }

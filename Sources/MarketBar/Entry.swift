@@ -38,6 +38,33 @@ enum MarketBar {
             precondition(!restored.ingest(quote, received: next.timestamp))
             precondition(updates == 2 && restored.quotes[id] == next)
             print("PASS synchronous menu updates, recovery threshold, pin filtering")
+            let plain = "TEST " + restored.displayPrice(next)
+            precondition(restored.menuPart(id, label: "TEST") == plain)
+            let later = next.timestamp.addingTimeInterval(9)
+            let backup = PriceQuote(symbol: id, price: next.price, timestamp: later, session: next.session, source: .snapshot)
+            precondition(restored.ingest(backup, received: later))
+            precondition(restored.menuPart(id, label: "TEST") == plain && updates == 2)
+            func signal(_ q: PriceQuote, age: Double, lag: Double = 0.2,
+                        connected: Bool = true, closed: Bool = false) -> QuoteSignal {
+                QuoteHealth.assess(q, at: q.timestamp.addingTimeInterval(age), closed: closed,
+                                   connected: connected, arrivalDelay: lag, error: nil).signal
+            }
+            precondition(signal(next, age: 0.3) == .good)
+            precondition(signal(next, age: 1.4, lag: 1.2) == .fair)
+            precondition(signal(next, age: 9) == .fair && signal(next, age: 16) == .poor)
+            precondition(signal(next, age: 3.4, lag: 3.1) == .poor)
+            precondition(signal(backup, age: 0.1) == .fair)
+            precondition(signal(next, age: 2, connected: false) == .poor)
+            precondition(signal(next, age: 600, closed: true) == .idle)
+            var recovery = StreamRecovery()
+            precondition(!recovery.needsRestart(previous: next, snapshot: stale, received: later))
+            precondition(!recovery.needsRestart(previous: backup, snapshot: backup, received: later))
+            precondition(recovery.needsRestart(previous: next, snapshot: backup, received: later))
+            precondition(!recovery.needsRestart(previous: next, snapshot: backup, received: later))
+            precondition(restored.ingest(PriceQuote(symbol: id, price: next.price, timestamp: later,
+                                                   session: next.session, source: .stream), received: later))
+            precondition(restored.menuPart(id, label: "TEST") == plain && updates == 2)
+            print("PASS stable menu text, signal states and bounded stream recovery")
             restored.setSymbols(["ANT"])
             precondition(restored.quotes.isEmpty && !restored.isSelectedForMenu(id))
             precondition(!restored.ingest(quote, received: now))

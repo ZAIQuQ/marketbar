@@ -15,6 +15,8 @@ final class MarketStore: ObservableObject {
     @Published private(set) var connected = false
     // The status item must not wait for the next clock tick.
     var menuChanged: ((PriceQuote?, Date) -> Void)?
+    private var recovery = StreamRecovery()
+    private var arrivalDelay: [String: TimeInterval] = [:]
     private var nextRecovery = Date.distantPast
     private var recoveryTask: Task<Void, Never>?
     @Published private(set) var symbolErrors: [String: String] = [:]
@@ -38,6 +40,17 @@ final class MarketStore: ObservableObject {
 
     func isConnected(symbol: String) -> Bool {
         Instrument.isOKX(symbol) ? okxConnected : yahooConnected
+    }
+
+    func menuPart(_ symbol: String, label: String) -> String {
+        guard let quote = quotes[symbol] else { return "\(label) —" }
+        return "\(label) \(displayPrice(quote))"
+    }
+
+    func health(_ symbol: String, at now: Date) -> QuoteHealth {
+        QuoteHealth.assess(quotes[symbol], at: now, closed: isStockClosed(symbol, at: now),
+                           connected: isConnected(symbol: symbol), arrivalDelay: arrivalDelay[symbol],
+                           error: symbolErrors[symbol])
     }
 
     func connectionLabel(symbol: String) -> String {
@@ -214,6 +227,8 @@ final class MarketStore: ObservableObject {
         snapshotTask?.cancel()
         okxClient?.stop()
         okxClient = nil
+        okxStreamErrors.removeAll()
+        recovery = StreamRecovery()
         socket?.cancel(with: .goingAway, reason: nil)
         streamTask = nil
         keepaliveTask = nil
@@ -246,6 +261,7 @@ final class MarketStore: ObservableObject {
             defaults.set(retained, forKey: "MarketBar.menuSymbols")
         }
         let selected = Set(normalized)
+        arrivalDelay = arrivalDelay.filter { selected.contains($0.key) }
         quotes = quotes.filter { selected.contains($0.key) }
         symbolErrors = symbolErrors.filter { selected.contains($0.key) }
         if wasRunning { start() }
@@ -295,12 +311,13 @@ final class MarketStore: ObservableObject {
             if quote.timestamp == previous.timestamp,
                previous.source == .stream, quote.source == .snapshot { return false }
         }
+        let receivedDelay = received.timeIntervalSince(quote.timestamp)
+        arrivalDelay[quote.symbol] = quote.source == .stream ? receivedDelay : nil
         quotes[quote.symbol] = quote
         if quote.source == .stream, symbolErrors[quote.symbol] != okxStreamErrors[quote.symbol] {
             symbolErrors[quote.symbol] = okxStreamErrors[quote.symbol]
         }
-        if old?.price != quote.price || old?.source != quote.source ||
-            received.timeIntervalSince(old?.timestamp ?? .distantPast) > 3 {
+        if old?.price != quote.price {
             if (selectedMenuSymbols ?? symbols).contains(quote.symbol) {
                 menuChanged?(quote, received)
             }
@@ -321,9 +338,10 @@ final class MarketStore: ObservableObject {
         guard running, recoveryTask == nil, now >= nextRecovery else { return }
         let stale = recoveryCandidates(at: now)
         guard !stale.isEmpty else { return }
-        nextRecovery = now.addingTimeInterval(10)
+        nextRecovery = now.addingTimeInterval(4)
         let token = generation
         let client = session
+        let expectedSocket = okxClient?.connectionID
         recoveryTask = Task { [weak self] in
             await withTaskGroup(of: SnapshotResult.self) { group in
                 for symbol in stale {
@@ -336,7 +354,13 @@ final class MarketStore: ObservableObject {
                     }
                     let received = Date()
                     if self.menuSymbols(at: received).contains(result.symbol), let quote = result.quote {
-                        self.ingest(quote, received: received)
+                        let previous = self.quotes[result.symbol]
+                        if self.ingest(quote, received: received), self.okxConnected,
+                           let expectedSocket, self.okxClient?.connectionID == expectedSocket,
+                           self.okxStreamErrors[result.symbol] == nil,
+                           self.recovery.needsRestart(previous: previous, snapshot: quote, received: received) {
+                            self.okxClient?.restartStalledStream()
+                        }
                     }
                 }
             }

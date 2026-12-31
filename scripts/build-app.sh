@@ -65,8 +65,8 @@ cat > "$marketbar_app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>MarketBar 行情</string>
 <key>CFBundleExecutable</key><string>MarketBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.1</string>
-<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.8.2</string>
+<key>CFBundleVersion</key><string>15</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

@@ -12,7 +12,9 @@ For example, enter `AAPL, MSFT, NVDA`, save the list, then pin the prices you wa
 
 The menu bar uses compact labels. When two labels match, a suffix distinguishes the instruments while stock symbols stay unchanged. A count such as `+2` means two more prices are available in the popover. The editor shows full identifiers.
 
-`◌` indicates a disconnected feed, `≈` a snapshot and `旧` a quote older than 60 seconds. Your watchlist and preferences stay on your Mac. Quote requests send each symbol to its data provider.
+Open the watchlist to see signal bars for each quote. Green means timely updates, yellow indicates a delay or a fallback snapshot, red warns of a stalled or disconnected feed, and gray marks a closed market or unavailable timing data. Hover over the bars for details.
+
+Your watchlist and preferences stay on your Mac. Quote requests send each symbol to its data provider.
 
 ## Install from source
 

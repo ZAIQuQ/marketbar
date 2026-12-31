@@ -33,6 +33,16 @@ final class OKXClient {
     private var pingTask: Task<Void, Never>?
     private var heartbeat = TransportHeartbeat(now: 0)
     private var disconnectReason: String?
+    private(set) var connectionID: UUID?
+
+    func restartStalledStream() {
+        guard running, let socket, connectionID != nil else { return }
+        connectionID = nil
+        disconnectReason = "正在恢复实时报价"
+        publishStatus(false, "正在恢复实时报价")
+        // The existing receive loop owns all reconnects and rate-limit backoff.
+        socket.cancel(with: .goingAway, reason: nil)
+    }
 
     init(onTicker: @escaping (OKXTicker) -> Void,
          onStatus: @escaping (Bool, String) -> Void,
@@ -164,6 +174,7 @@ final class OKXClient {
             let currentSocket = session.webSocketTask(with: URL(string: "wss://ws.okx.com/ws/v5/public")!)
             currentSocket.maximumMessageSize = 2_097_152
             socket = currentSocket
+            connectionID = UUID()
             let began = ProcessInfo.processInfo.systemUptime
             heartbeat = TransportHeartbeat(now: began)
             currentSocket.resume()
@@ -207,6 +218,7 @@ final class OKXClient {
             pingTask = nil
             currentSocket.cancel(with: .goingAway, reason: nil)
             socket = nil
+            connectionID = nil
             if ProcessInfo.processInfo.systemUptime - began >= 60, !acknowledged.isEmpty { failures = 0 }
             acknowledged.removeAll()
             failures = min(failures + 1, 6)
